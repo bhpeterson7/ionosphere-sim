@@ -74,6 +74,20 @@
       color: #07090f !important;
       box-shadow: 0 0 8px var(--band-color);
     }
+
+    /* Neon-SDR Tooltips */
+    #neon-tip {
+      position: fixed; z-index: 9999; max-width: 280px;
+      padding: 7px 11px;
+      background: rgba(10,15,25,0.92);
+      border: 1px solid #00f2ff;
+      box-shadow: 0 0 10px rgba(0,242,255,0.45), inset 0 0 6px rgba(0,242,255,0.05);
+      color: #00f2ff;
+      font-family: 'Courier New', monospace; font-size: 11px; line-height: 1.5;
+      border-radius: 3px; pointer-events: none;
+      transition: opacity 0.12s; opacity: 0;
+    }
+    #neon-tip.visible { opacity: 1; }
   </style>
 </head>
 <body class="bg-sdr-bg text-gray-300 font-mono min-h-screen flex flex-col items-center px-3 py-4 gap-3">
@@ -115,7 +129,7 @@
     <!-- Solar Activity -->
     <div class="flex flex-col gap-2">
       <div class="flex justify-between items-center">
-        <label class="text-xs uppercase tracking-widest text-gray-500">Solar Activity</label>
+        <label class="text-xs uppercase tracking-widest text-gray-500" data-tip="Sunspot intensity. Higher flux = denser ionosphere = higher MUF.">Solar Activity</label>
         <span id="lbl-solar" class="text-sdr-amber text-xs font-bold">50%</span>
       </div>
       <input type="range" id="solar-slider" min="0" max="100" value="50">
@@ -144,7 +158,7 @@
       <div class="flex flex-col gap-1.5">
         <label class="flex items-center gap-2 cursor-pointer">
           <input type="checkbox" id="tog-nvis" class="accent-sdr-cyan w-3.5 h-3.5">
-          <span class="text-xs text-gray-400">NVIS Mode</span>
+          <span class="text-xs text-gray-400" data-tip="Near Vertical Incidence Skywave. High-angle bounces for short-range regional coverage under 500 km.">NVIS Mode</span>
         </label>
         <label class="flex items-center gap-2 cursor-pointer">
           <input type="checkbox" id="tog-gw" class="accent-sdr-green w-3.5 h-3.5">
@@ -152,7 +166,7 @@
         </label>
         <label class="flex items-center gap-2 cursor-pointer">
           <input type="checkbox" id="tog-skip" checked class="accent-sdr-amber w-3.5 h-3.5">
-          <span class="text-xs text-gray-400">Skip Zone</span>
+          <span class="text-xs text-gray-400" data-tip="The 'Dead Zone' where the ground wave ends but the first skywave hasn't returned yet.">Skip Zone</span>
         </label>
         <label class="flex items-center gap-2 cursor-pointer">
           <input type="checkbox" id="tog-escape" checked class="accent-sdr-purple w-3.5 h-3.5">
@@ -162,7 +176,7 @@
     </div>
 
     <!-- MUF Gauge -->
-    <div class="flex flex-col gap-1" id="muf-gauge">
+    <div class="flex flex-col gap-1" id="muf-gauge" data-tip="Maximum Usable Frequency. Signals above this limit escape into space and will not return to Earth.">
       <label class="text-xs uppercase tracking-widest text-gray-500">MUF / Band</label>
       <svg class="gauge-svg" viewBox="0 0 180 90" id="muf-svg">
         <!-- Arc background -->
@@ -190,7 +204,7 @@
     <div class="bg-sdr-panel border border-sdr-border rounded p-3 flex flex-col gap-2 col-span-1">
       <div class="text-xs uppercase tracking-widest text-gray-500 border-b border-sdr-border pb-1">Layer Status</div>
       <div class="grid grid-cols-2 gap-x-3 gap-y-1 text-xs" id="info-panel">
-        <span class="text-gray-500">D Layer</span><span id="inf-d" class="text-sdr-amber font-bold">--</span>
+        <span class="text-gray-500" data-tip="The 'Sponge' layer. Absorbs 160m and 80m bands during daytime. Absent at night.">D Layer</span><span id="inf-d" class="text-sdr-amber font-bold">--</span>
         <span class="text-gray-500">E Layer</span><span id="inf-e" class="text-sdr-green font-bold">--</span>
         <span class="text-gray-500">F1 Layer</span><span id="inf-f1" class="text-sdr-cyan font-bold">--</span>
         <span class="text-gray-500">F2 Layer</span><span id="inf-f2" class="text-sdr-purple font-bold">--</span>
@@ -226,6 +240,9 @@ Initializing...
   <footer class="text-xs text-gray-700 tracking-wider pb-2">
     HF Ionospheric Propagation Simulator · Educational Use
   </footer>
+
+  <!-- Neon-SDR Tooltip -->
+  <div id="neon-tip"></div>
 
 <script>
 'use strict';
@@ -453,6 +470,7 @@ function computeSignalPath() {
   const escapes  = state.showEscape && (band.mhz > muf);
 
   // Build hop arcs starting from TX antenna at x=110
+  // If freq > MUF the wave escapes on the first hop — no subsequent hops.
   const arcs = [];
   const nHops = band.hops;
   let cx0 = 110;
@@ -462,8 +480,8 @@ function computeSignalPath() {
     const x1 = x0 + hopDist, y1 = EARTH_Y;
     const cpx = (x0 + x1) / 2;
     const cpy = 2 * altToY(reflAltKm) - EARTH_Y;
-    arcs.push({ x0, y0, cx: cpx, cy: cpy, x1, y1,
-                escapes: escapes && h === 0 });
+    arcs.push({ x0, y0, cx: cpx, cy: cpy, x1, y1, escapes });
+    if (escapes) break; // wave lost to space — no further hops
     cx0 = x1;
     if (cx0 > CW + 50) break;
   }
@@ -536,6 +554,29 @@ function generatePropReport() {
     lines.push(`  D absorb: ${Math.round(dAbs*100)}%.`);
   }
 
+  // ── Pro-Tip engine ──────────────────────────────────────────
+  const hour = state.timeOfDay * 24;
+  const isGreyLine = (hour >= 5.0 && hour <= 7.0) || (hour >= 17.0 && hour <= 19.0);
+  const tips = [];
+
+  if (day < 0.15 && state.activeBand === '20') {
+    tips.push('PRO TIP: 20m is likely closed due to low nighttime ionization. Switch to 40m or 80m for nighttime DX.');
+  }
+  if (day > 0.5 && (state.activeBand === '80' || state.activeBand === '160')) {
+    tips.push('PRO TIP: High D-Layer absorption — low bands are currently "dead" for long distance. Try NVIS mode or wait for sunset.');
+  }
+  if (path.escapes || path.solarBlocked) {
+    tips.push('PRO TIP: Signal lost to space. Reduce frequency or wait for higher solar activity.');
+  }
+  if (isGreyLine) {
+    tips.push('PRO TIP: Grey Line active! Look for unusual long-distance enhancement on lower bands (80m, 40m).');
+  }
+
+  if (tips.length > 0) {
+    lines.push('');
+    lines.push(tips.join('\n'));
+  }
+
   return lines.join('\n');
 }
 
@@ -598,6 +639,29 @@ document.getElementById('tog-skip').addEventListener('change', e => {
   state.showSkipZone = e.target.checked; });
 document.getElementById('tog-escape').addEventListener('change', e => {
   state.showEscape = e.target.checked; });
+
+// Neon-SDR Tooltips
+(function initTooltips() {
+  const tip = document.getElementById('neon-tip');
+  let hideTimer;
+  document.addEventListener('mouseover', e => {
+    const el = e.target.closest('[data-tip]');
+    if (!el) return;
+    clearTimeout(hideTimer);
+    tip.textContent = el.dataset.tip;
+    tip.classList.add('visible');
+  });
+  document.addEventListener('mousemove', e => {
+    if (!tip.classList.contains('visible')) return;
+    const x = e.clientX + 16, y = e.clientY - 8;
+    tip.style.left = Math.min(x, window.innerWidth  - tip.offsetWidth  - 8) + 'px';
+    tip.style.top  = Math.min(y, window.innerHeight - tip.offsetHeight - 8) + 'px';
+  });
+  document.addEventListener('mouseout', e => {
+    if (e.relatedTarget?.closest('[data-tip]')) return;
+    hideTimer = setTimeout(() => tip.classList.remove('visible'), 80);
+  });
+})();
 
 // ═══════════════════════════════════════════════════════════════
 //  COLOUR / DRAWING UTILITIES
@@ -745,6 +809,11 @@ function drawLayers() {
     let dayOp  = layer.id === 'd' ? dOp : day * 0.60 + 0.05;
     let nightOp= layer.nightOpacity;
     const f1op = layer.id === 'f1' ? day * 0.85 : 1;
+    // D-layer absorption pulse at peak daylight
+    const dPulse = (layer.id === 'd' && day > 0.70)
+      ? 1 + (day - 0.70) / 0.30 * 0.45 * (0.5 + 0.5 * Math.sin(state.animT * Math.PI * 2 / 2.8))
+      : 1;
+    if (layer.id === 'd') dayOp = Math.min(1, dayOp * dPulse);
 
     const [r,g,b] = hexToRgb(layer.color);
 
@@ -812,6 +881,22 @@ function drawLayers() {
     ctx.moveTo(0, yTop); ctx.lineTo(CW, yTop);
     ctx.stroke();
     ctx.restore();
+
+    // D-layer extra pulsing glow at the bottom edge during peak daylight
+    if (layer.id === 'd' && day > 0.70) {
+      const pulseAmt = (day - 0.70) / 0.30;
+      const pBlur    = 14 + pulseAmt * 10 * (0.5 + 0.5 * Math.sin(state.animT * Math.PI * 2 / 2.8));
+      ctx.save();
+      ctx.shadowColor = layer.color;
+      ctx.shadowBlur  = pBlur;
+      ctx.globalAlpha = 0.25 * pulseAmt;
+      ctx.strokeStyle = layer.color;
+      ctx.lineWidth   = 2;
+      ctx.beginPath();
+      ctx.moveTo(0, yBot); ctx.lineTo(CW, yBot);
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 }
 
@@ -887,6 +972,7 @@ function drawRxStation(t) {
   const path = state.lastPath;
   if (!path || !path.arcs || path.arcs.length === 0) return;
   const lastArc = path.arcs[path.arcs.length - 1];
+  if (lastArc.escapes) return; // wave never lands — no RX station
   const rx = lastArc.x1, ry = EARTH_Y;
   if (rx > CW + 20) return;
 
@@ -1060,10 +1146,25 @@ function drawPulsingRings(arc, color, t) {
 }
 
 /**
- * Draw the static dashed arc trail.
+ * Draw the static dashed arc trail using a cubic bezier.
+ * Control points are derived from the quadratic (exact conversion) then
+ * nudged inward horizontally to flatten the apex and steepen the entry/exit
+ * angles, giving the wave a refractive lens-like trajectory through the layer.
  */
 function drawArcTrail(arc, color, alpha) {
   const [r,g,b] = hexToRgb(color);
+  // Quadratic → cubic: cp1 = P0 + 2/3*(Pc-P0), cp2 = P1 + 2/3*(Pc-P1)
+  const cp1x = arc.x0 + 2/3 * (arc.cx - arc.x0);
+  const cp1y = arc.y0 + 2/3 * (arc.cy - arc.y0);
+  const cp2x = arc.x1 + 2/3 * (arc.cx - arc.x1);
+  const cp2y = arc.y1 + 2/3 * (arc.cy - arc.y1);
+  // Nudge control points toward the arc midpoint horizontally so the
+  // curve rises steeply, stays near the reflection altitude, then descends.
+  const midX  = (arc.x0 + arc.x1) / 2;
+  const inset = 0.22; // fraction to pull toward center
+  const acp1x = cp1x + (midX - cp1x) * inset;
+  const acp2x = cp2x + (midX - cp2x) * inset;
+
   ctx.save();
   ctx.setLineDash([6, 5]);
   ctx.strokeStyle = `rgba(${r},${g},${b},${alpha})`;
@@ -1072,7 +1173,7 @@ function drawArcTrail(arc, color, alpha) {
   ctx.shadowBlur  = 6;
   ctx.beginPath();
   ctx.moveTo(arc.x0, arc.y0);
-  ctx.quadraticCurveTo(arc.cx, arc.cy, arc.x1, arc.y1);
+  ctx.bezierCurveTo(acp1x, cp1y, acp2x, cp2y, arc.x1, arc.y1);
   ctx.stroke();
   ctx.setLineDash([]);
   ctx.restore();
@@ -1280,20 +1381,21 @@ function drawSignals(t) {
   // Skip zone (first hop only)
   drawSkipZone(path.arcs[0], color);
 
-  // Arcs
-  path.arcs.forEach((arc, i) => {
+  // Arcs — use for-loop so a break fully stops iteration on escape
+  for (let i = 0; i < path.arcs.length; i++) {
+    const arc = path.arcs[i];
     if (arc.escapes) {
-      drawWaveEscape(arc, color, t);
-      return;
+      if (state.showEscape) drawWaveEscape(arc, color, t);
+      break; // wave is gone — nothing after this hop
     }
     drawArcTrail(arc, color, 0.30);
     drawReflectionDot(arc, color);
     drawPulsingRings(arc, color, t);
-    // Ground bounce marker between hops (not at TX or first-hop start)
+    // Ground bounce marker between hops (not at TX origin)
     if (i > 0) drawGroundBounce(arc.x0, color);
-  });
+  }
 
-  // Final RX bounce marker
+  // Final RX landing marker (only when signal actually reaches ground)
   const lastArc = path.arcs[path.arcs.length - 1];
   if (!lastArc.escapes) {
     drawGroundBounce(lastArc.x1, color);
