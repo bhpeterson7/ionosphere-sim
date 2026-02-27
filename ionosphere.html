@@ -1,0 +1,1179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Ham Radio Ionospheric Propagation</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: #0a0a14;
+      color: #c8d8e8;
+      font-family: 'Courier New', monospace;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      min-height: 100vh;
+      padding: 12px;
+      gap: 12px;
+    }
+
+    h1 {
+      font-size: 1rem;
+      letter-spacing: 0.15em;
+      color: #7eb8d4;
+      text-transform: uppercase;
+      text-align: center;
+    }
+
+    #canvas-wrap {
+      position: relative;
+      width: 100%;
+      max-width: 900px;
+    }
+
+    #canvas {
+      display: block;
+      width: 100%;
+      border: 1px solid #1e3a4a;
+      border-radius: 4px;
+      background: #000;
+    }
+
+    /* ── Controls panel ── */
+    #controls {
+      width: 100%;
+      max-width: 900px;
+      background: #0d1b26;
+      border: 1px solid #1e3a4a;
+      border-radius: 4px;
+      padding: 14px 18px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px 28px;
+    }
+
+    .ctrl-group {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .ctrl-group.full-width {
+      grid-column: 1 / -1;
+    }
+
+    .ctrl-label {
+      font-size: 0.7rem;
+      letter-spacing: 0.1em;
+      color: #5a8fa8;
+      text-transform: uppercase;
+    }
+
+    /* Time-of-day slider */
+    #time-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 6px;
+      border-radius: 3px;
+      background: linear-gradient(to right, #f5c842 0%, #f57f42 40%, #2a4a6a 60%, #0a0a22 100%);
+      outline: none;
+      cursor: pointer;
+    }
+    #time-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 16px; height: 16px;
+      border-radius: 50%;
+      background: #fff;
+      border: 2px solid #5a8fa8;
+      cursor: pointer;
+    }
+    #time-slider::-moz-range-thumb {
+      width: 16px; height: 16px;
+      border-radius: 50%;
+      background: #fff;
+      border: 2px solid #5a8fa8;
+      cursor: pointer;
+    }
+
+    #time-label {
+      font-size: 0.75rem;
+      color: #a0c4d8;
+      text-align: right;
+    }
+
+    /* Frequency band buttons */
+    #freq-buttons {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .freq-btn {
+      background: #0d2030;
+      border: 1px solid #2a5070;
+      color: #7eb8d4;
+      font-family: 'Courier New', monospace;
+      font-size: 0.7rem;
+      padding: 5px 10px;
+      border-radius: 3px;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s, color 0.15s;
+    }
+    .freq-btn:hover { background: #1a3a50; }
+    .freq-btn.active {
+      background: #1a4a6a;
+      border-color: #4a9abf;
+      color: #c8e8ff;
+    }
+
+    /* Solar activity slider */
+    #solar-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 6px;
+      border-radius: 3px;
+      background: linear-gradient(to right, #1a3a5a, #f5a020);
+      outline: none;
+      cursor: pointer;
+    }
+    #solar-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 16px; height: 16px;
+      border-radius: 50%;
+      background: #f5a020;
+      border: 2px solid #fff;
+      cursor: pointer;
+    }
+    #solar-slider::-moz-range-thumb {
+      width: 16px; height: 16px;
+      border-radius: 50%;
+      background: #f5a020;
+      border: 2px solid #fff;
+      cursor: pointer;
+    }
+
+    /* Info panel */
+    #info-panel {
+      width: 100%;
+      max-width: 900px;
+      background: #0d1b26;
+      border: 1px solid #1e3a4a;
+      border-radius: 4px;
+      padding: 10px 18px;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+      font-size: 0.68rem;
+    }
+
+    .layer-status {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .layer-name {
+      font-weight: bold;
+      letter-spacing: 0.08em;
+    }
+
+    .layer-detail {
+      color: #6a90a8;
+      line-height: 1.4;
+    }
+  </style>
+</head>
+<body>
+
+  <h1>Ham Radio &mdash; Ionospheric Propagation</h1>
+
+  <div id="canvas-wrap">
+    <canvas id="canvas"></canvas>
+  </div>
+
+  <!-- Controls -->
+  <div id="controls">
+
+    <div class="ctrl-group full-width">
+      <div style="display:flex; justify-content:space-between; align-items:baseline;">
+        <span class="ctrl-label">Time of Day</span>
+        <span id="time-label">12:00 (Solar Noon)</span>
+      </div>
+      <!-- 0 = midnight-left, 0.5 = noon, 1 = midnight-right -->
+      <input type="range" id="time-slider" min="0" max="100" value="50">
+      <div style="display:flex; justify-content:space-between; font-size:0.62rem; color:#3a6a88;">
+        <span>00:00 Midnight</span>
+        <span>06:00 Sunrise</span>
+        <span>12:00 Noon</span>
+        <span>18:00 Sunset</span>
+        <span>24:00 Midnight</span>
+      </div>
+    </div>
+
+    <div class="ctrl-group">
+      <span class="ctrl-label">Frequency Band</span>
+      <div id="freq-buttons">
+        <button class="freq-btn" data-band="160">160m / 1.8 MHz</button>
+        <button class="freq-btn" data-band="80">80m / 3.5 MHz</button>
+        <button class="freq-btn active" data-band="40">40m / 7 MHz</button>
+        <button class="freq-btn" data-band="20">20m / 14 MHz</button>
+        <button class="freq-btn" data-band="15">15m / 21 MHz</button>
+        <button class="freq-btn" data-band="10">10m / 28 MHz</button>
+      </div>
+    </div>
+
+    <div class="ctrl-group">
+      <div style="display:flex; justify-content:space-between; align-items:baseline;">
+        <span class="ctrl-label">Solar Activity</span>
+        <span id="solar-label">Moderate</span>
+      </div>
+      <input type="range" id="solar-slider" min="0" max="100" value="50">
+      <div style="display:flex; justify-content:space-between; font-size:0.62rem; color:#3a6a88;">
+        <span>Solar Min</span>
+        <span>Solar Max</span>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- Layer status info -->
+  <div id="info-panel">
+    <div class="layer-status">
+      <span class="layer-name" style="color:#f5c842;" id="d-name">D Layer</span>
+      <span class="layer-detail" id="d-detail">60–90 km<br>Absorbing LF/HF</span>
+    </div>
+    <div class="layer-status">
+      <span class="layer-name" style="color:#4fc87a;" id="e-name">E Layer</span>
+      <span class="layer-detail" id="e-detail">90–150 km<br>Moderate reflection</span>
+    </div>
+    <div class="layer-status">
+      <span class="layer-name" style="color:#4ad4e8;" id="f1-name">F1 Layer</span>
+      <span class="layer-detail" id="f1-detail">150–220 km<br>Present (day)</span>
+    </div>
+    <div class="layer-status">
+      <span class="layer-name" style="color:#b07aff;" id="f2-name">F2 Layer</span>
+      <span class="layer-detail" id="f2-detail">220–400 km<br>Primary reflector</span>
+    </div>
+    <div class="layer-status" style="grid-column:1/-1; flex-direction:row; gap:20px; justify-content:space-between; align-items:center; border-top:1px solid #1a3848; padding-top:6px; margin-top:2px; flex-wrap:wrap;">
+      <span><span class="ctrl-label">MUF&nbsp;F2:</span>&nbsp;<span id="muf-value" style="color:#c8e8ff; font-weight:bold;">— MHz</span></span>
+      <span id="band-status-text" style="color:#c8e8ff;">Select frequency band above</span>
+    </div>
+  </div>
+
+  <script>
+    'use strict';
+
+    /* ══════════════════════════════════════════════
+       CONSTANTS
+    ══════════════════════════════════════════════ */
+
+    // Canvas logical height. Width is set dynamically.
+    const CANVAS_LOGICAL_H = 520;
+
+    // Earth surface sits at this Y (pixels from top of canvas logical space).
+    const EARTH_Y = 410;
+
+    // Scale: how many km per pixel in the vertical axis.
+    // We want the F2 top (~400 km) to be near the top of the canvas.
+    // Available vertical space above earth = EARTH_Y = 410 px → ~1 px per km.
+    const KM_PER_PX = 1.0;
+
+    // Ionosphere layer definitions.
+    // altBottom / altTop in km above surface.
+    // color: CSS color for the band.
+    // id: key used throughout the code.
+    const LAYERS = [
+      { id: 'd',  label: 'D',  altBottom:  60, altTop:  90, color: '#f5c842', nightOpacity: 0.0 },
+      { id: 'e',  label: 'E',  altBottom:  90, altTop: 150, color: '#4fc87a', nightOpacity: 0.08 },
+      { id: 'f1', label: 'F1', altBottom: 150, altTop: 220, color: '#4ad4e8', nightOpacity: 0.0 },
+      { id: 'f2', label: 'F2', altBottom: 220, altTop: 400, color: '#b07aff', nightOpacity: 0.25 },
+    ];
+
+    // Frequency band definitions.
+    // mhz: center frequency.
+    // dAbsorb: fraction absorbed by D layer at full strength (0–1).
+    // minElevDeg: minimum launch elevation angle (degrees) for this band.
+    // reflectLayer: which layer primarily reflects ('e' | 'f1' | 'f2').
+    // hops: max number of ground hops at night.
+    const BANDS = {
+      '160': { label: '160m',  mhz: 1.8,  color: '#ff6060', dAbsorb: 1.00, reflectLayer: 'f2', hops: 2, minElev: 5  },
+      '80':  { label: '80m',   mhz: 3.5,  color: '#ff9040', dAbsorb: 0.90, reflectLayer: 'f2', hops: 2, minElev: 7  },
+      '40':  { label: '40m',   mhz: 7.0,  color: '#f5e040', dAbsorb: 0.55, reflectLayer: 'f2', hops: 3, minElev: 10 },
+      '20':  { label: '20m',   mhz: 14.0, color: '#40e080', dAbsorb: 0.20, reflectLayer: 'f2', hops: 4, minElev: 15 },
+      '15':  { label: '15m',   mhz: 21.0, color: '#40c0ff', dAbsorb: 0.05, reflectLayer: 'f2', hops: 4, minElev: 18 },
+      '10':  { label: '10m',   mhz: 28.0, color: '#c060ff', dAbsorb: 0.00, reflectLayer: 'f2', hops: 5, minElev: 20 },
+    };
+
+    /* ══════════════════════════════════════════════
+       STATE
+    ══════════════════════════════════════════════ */
+
+    const state = {
+      // 0.0 = midnight, 0.5 = solar noon, 1.0 = midnight again
+      timeOfDay: 0.5,
+      activeBand: '40',
+      solarActivity: 0.5,   // 0–1
+      animT: 0,             // animation clock in seconds (for pulse rings)
+      lastFrame: null,
+      lastPath: null,       // cached result of computeSignalPath(), shared across draw calls
+    };
+
+    /* ══════════════════════════════════════════════
+       CANVAS SETUP
+    ══════════════════════════════════════════════ */
+
+    const canvas  = document.getElementById('canvas');
+    const ctx     = canvas.getContext('2d');
+
+    function resizeCanvas() {
+      const wrap = document.getElementById('canvas-wrap');
+      const cssW = wrap.clientWidth;
+      const cssH = Math.round(cssW * (CANVAS_LOGICAL_H / 900));
+
+      // Set canvas resolution to match CSS size × devicePixelRatio for crisp rendering.
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width  = cssW * dpr;
+      canvas.height = cssH * dpr;
+      canvas.style.height = cssH + 'px';
+
+      // Scale all drawing so we work in a logical 900 × CANVAS_LOGICAL_H coordinate space.
+      ctx.setTransform(dpr * (cssW / 900), 0, 0, dpr * (cssH / CANVAS_LOGICAL_H), 0, 0);
+    }
+
+    window.addEventListener('resize', () => { resizeCanvas(); drawFrame(state.animT); });
+    resizeCanvas();
+
+    /* ══════════════════════════════════════════════
+       DERIVED HELPERS
+    ══════════════════════════════════════════════ */
+
+    /** Convert km altitude to canvas Y coordinate. */
+    function altToY(km) {
+      return EARTH_Y - km * KM_PER_PX;
+    }
+
+    /**
+     * Returns a 0–1 "dayness" value from timeOfDay.
+     * 0 = full night, 1 = full day.
+     * Dawn/dusk transition window: 0.1–0.15 and 0.85–0.9.
+     */
+    function getDayness() {
+      const t = state.timeOfDay;
+      // Sunrise: 0.125 (03:00), Sunset: 0.875 (21:00) in 0–1 scale (0=midnight)
+      // Full day: 0.15–0.85
+      const DAWN_START = 0.10, DAWN_END = 0.20;
+      const DUSK_START = 0.80, DUSK_END = 0.90;
+      if (t < DAWN_START || t > DUSK_END) return 0;
+      if (t > DAWN_END && t < DUSK_START)  return 1;
+      if (t <= DAWN_END) return (t - DAWN_START) / (DAWN_END - DAWN_START);
+      return 1 - (t - DUSK_START) / (DUSK_END - DUSK_START);
+    }
+
+    /** Layer opacity 0–1 given current dayness. */
+    function getLayerOpacity(layer) {
+      const day = getDayness();
+      return layer.nightOpacity + (1 - layer.nightOpacity) * day;
+    }
+
+    /** Format timeOfDay (0–1) as HH:MM string. */
+    function formatTime(t) {
+      const totalMin = Math.round(t * 24 * 60) % (24 * 60);
+      const h = Math.floor(totalMin / 60);
+      const m = totalMin % 60;
+      return String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0');
+    }
+
+    /* ══════════════════════════════════════════════
+       CONTROL WIRING
+    ══════════════════════════════════════════════ */
+
+    const timeSlider  = document.getElementById('time-slider');
+    const timeLabel   = document.getElementById('time-label');
+    const solarSlider = document.getElementById('solar-slider');
+    const solarLabel  = document.getElementById('solar-label');
+
+    timeSlider.addEventListener('input', () => {
+      state.timeOfDay = timeSlider.value / 100;
+      updateTimeLabel();
+    });
+
+    function updateTimeLabel() {
+      const t = state.timeOfDay;
+      const hhmm = formatTime(t);
+      const day = getDayness();
+      let phase = 'Night';
+      if (day > 0.8) phase = 'Day';
+      else if (day > 0.01) phase = day < 0.5 ? 'Dawn' : 'Dusk';
+      timeLabel.textContent = hhmm + ' — ' + phase;
+    }
+
+    solarSlider.addEventListener('input', () => {
+      state.solarActivity = solarSlider.value / 100;
+      const labels = ['Very Low', 'Low', 'Moderate', 'High', 'Very High'];
+      solarLabel.textContent = labels[Math.round(state.solarActivity * 4)];
+    });
+
+    document.getElementById('freq-buttons').addEventListener('click', (e) => {
+      const btn = e.target.closest('.freq-btn');
+      if (!btn) return;
+      document.querySelectorAll('.freq-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      state.activeBand = btn.dataset.band;
+    });
+
+    // Initialise labels
+    updateTimeLabel();
+
+    /* ══════════════════════════════════════════════
+       SEGMENT 2: SCENE RENDERING HELPERS
+    ══════════════════════════════════════════════ */
+
+    /** Parse '#rrggbb' → [r, g, b] integers */
+    function hexToRgb(hex) {
+      return [parseInt(hex.slice(1,3),16), parseInt(hex.slice(3,5),16), parseInt(hex.slice(5,7),16)];
+    }
+
+    function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+
+    /** Canvas X where the day/night terminator falls.
+     *  dayness=1 → 950 (off-right, full day scene)
+     *  dayness=0 → -50 (off-left, full night scene) */
+    function getTerminatorX() { return getDayness() * 1000 - 50; }
+
+    /* Pre-computed star field (deterministic pseudo-random) */
+    const STARS = (() => {
+      const list = [];
+      let s = 98765;
+      const rng = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+      for (let i = 0; i < 140; i++) {
+        list.push({ x: rng()*900, y: rng()*(EARTH_Y - 30) + 4, r: rng()*1.3 + 0.3, b: rng()*0.55 + 0.45 });
+      }
+      return list;
+    })();
+
+    /* ── Sky background ── */
+    function drawSky() {
+      const tX    = getTerminatorX();
+      const BLEND = 90;
+
+      // Day sky: full-width vertical gradient (space → atmosphere)
+      const dayG = ctx.createLinearGradient(0, 0, 0, EARTH_Y);
+      dayG.addColorStop(0.00, '#010918');
+      dayG.addColorStop(0.22, '#063060');
+      dayG.addColorStop(0.65, '#0e5898');
+      dayG.addColorStop(1.00, '#1870b0');
+      ctx.fillStyle = dayG;
+      ctx.fillRect(0, 0, 900, EARTH_Y);
+
+      // Night overlay applied right of terminator
+      const bL = clamp(tX - BLEND, 0, 900);
+      const bR = clamp(tX + BLEND, 0, 900);
+
+      // Solid night zone (right of blend)
+      if (bR < 900) {
+        const nightG = ctx.createLinearGradient(0, 0, 0, EARTH_Y);
+        nightG.addColorStop(0.00, '#000002');
+        nightG.addColorStop(0.50, '#010510');
+        nightG.addColorStop(1.00, '#040918');
+        ctx.fillStyle = nightG;
+        ctx.fillRect(bR, 0, 900 - bR, EARTH_Y);
+      }
+
+      // Blend strip
+      if (bL < bR) {
+        const tr = ctx.createLinearGradient(bL, 0, bR, 0);
+        tr.addColorStop(0, 'rgba(1,5,16,0)');
+        tr.addColorStop(1, 'rgba(1,5,16,1)');
+        ctx.fillStyle = tr;
+        ctx.fillRect(bL, 0, bR - bL, EARTH_Y);
+      }
+
+      // Terminator glow (orange-warm limb during transition)
+      const day = getDayness();
+      if (day > 0.02 && day < 0.98) {
+        const gw = 18;
+        const gl = clamp(tX - gw, 0, 900);
+        const gr2 = clamp(tX + gw, 0, 900);
+        const glow = ctx.createLinearGradient(gl, 0, gr2, 0);
+        glow.addColorStop(0,   'rgba(255,140,40,0)');
+        glow.addColorStop(0.5, 'rgba(255,140,40,0.13)');
+        glow.addColorStop(1,   'rgba(255,140,40,0)');
+        ctx.fillStyle = glow;
+        ctx.fillRect(gl, 0, gr2 - gl, EARTH_Y);
+      }
+    }
+
+    /* ── Star field (night side only) ── */
+    function drawStars() {
+      const day = getDayness();
+      if (day >= 0.98) return;
+      const tX = getTerminatorX();
+      const maxAlpha = (1 - day) * 0.88;
+
+      STARS.forEach(s => {
+        // Each star fades in based on how far it is into the night side
+        const fadeZone = 70;
+        const depth = s.x - (tX + fadeZone);
+        const fade = day > 0 ? clamp(depth / fadeZone, 0, 1) : 1;
+        const alpha = maxAlpha * fade * s.b;
+        if (alpha < 0.02) return;
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(200,220,255,${alpha.toFixed(3)})`;
+        ctx.fill();
+      });
+    }
+
+    /* ── Ionosphere layer bands ── */
+    function drawLayers() {
+      const day  = getDayness();
+      const tX   = getTerminatorX();
+      const BLEND = 90;
+      const bL   = clamp(tX - BLEND, 0, 900);
+      const bR   = clamp(tX + BLEND, 0, 900);
+      const bW   = bR - bL;
+
+      LAYERS.forEach(layer => {
+        // F2 expands downward at night, absorbing F1 (220 km → 150 km as night falls)
+        const altBot = layer.id === 'f2' ? 220 - (1 - day) * 70 : layer.altBottom;
+        const yTop = altToY(layer.altTop);
+        const yBot = altToY(altBot);
+        const h = yBot - yTop;
+        if (h <= 0) return;
+
+        const [r, g, b] = hexToRgb(layer.color);
+        const dOp = 0.30;              // day draw alpha
+        const nOp = layer.nightOpacity; // night draw alpha
+
+        // Draw a section of this layer with a vertical band gradient at given alpha
+        function band(x, w, op) {
+          if (w <= 0 || op <= 0.001) return;
+          const c = `rgba(${r},${g},${b},`;
+          const gr = ctx.createLinearGradient(0, yTop, 0, yBot);
+          gr.addColorStop(0,   c + '0)');
+          gr.addColorStop(0.28, c + op.toFixed(3) + ')');
+          gr.addColorStop(0.72, c + op.toFixed(3) + ')');
+          gr.addColorStop(1,   c + '0)');
+          ctx.fillStyle = gr;
+          ctx.fillRect(x, yTop, w, h);
+        }
+
+        band(0, bL, dOp);                 // solid day region
+        band(bR, 900 - bR, nOp);          // solid night region
+
+        // Smooth blend zone (10 steps)
+        if (bW > 0) {
+          const steps = 10;
+          for (let i = 0; i < steps; i++) {
+            const f = i / steps;
+            band(bL + f * bW, bW / steps + 0.5, dOp + (nOp - dOp) * f);
+          }
+        }
+      });
+    }
+
+    /* ── Earth surface ── */
+    function drawEarth() {
+      const tX    = getTerminatorX();
+      const BLEND = 90;
+
+      // Ground fill
+      const eg = ctx.createLinearGradient(0, EARTH_Y, 0, CANVAS_LOGICAL_H);
+      eg.addColorStop(0,   '#1e3a28');
+      eg.addColorStop(0.3, '#162a1e');
+      eg.addColorStop(1,   '#0a1812');
+      ctx.fillStyle = eg;
+      ctx.fillRect(0, EARTH_Y, 900, CANVAS_LOGICAL_H - EARTH_Y);
+
+      // Night-side ground darkening
+      const bL = clamp(tX - BLEND, 0, 900);
+      const bR = clamp(tX + BLEND, 0, 900);
+      if (bR < 900) {
+        ctx.fillStyle = 'rgba(0,0,4,0.68)';
+        ctx.fillRect(bR, EARTH_Y, 900 - bR, CANVAS_LOGICAL_H - EARTH_Y);
+      }
+      if (bL < bR) {
+        const t2 = ctx.createLinearGradient(bL, 0, bR, 0);
+        t2.addColorStop(0, 'rgba(0,0,4,0)');
+        t2.addColorStop(1, 'rgba(0,0,4,0.68)');
+        ctx.fillStyle = t2;
+        ctx.fillRect(bL, EARTH_Y, bR - bL, CANVAS_LOGICAL_H - EARTH_Y);
+      }
+
+      // Horizon line
+      ctx.strokeStyle = '#3a6a48';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(0, EARTH_Y);
+      ctx.lineTo(900, EARTH_Y);
+      ctx.stroke();
+    }
+
+    /* ── Transmitting tower ── */
+    function drawTower() {
+      const x   = 80;
+      const bot = EARTH_Y;
+      const H   = 34;   // mast height px
+
+      ctx.save();
+
+      // Guy wires (behind mast)
+      ctx.strokeStyle = '#4a6878';
+      ctx.lineWidth = 0.7;
+      ctx.setLineDash([2, 3]);
+      [x - 24, x + 24].forEach(ex => {
+        ctx.beginPath();
+        ctx.moveTo(x, bot - H * 0.88);
+        ctx.lineTo(ex, bot);
+        ctx.stroke();
+      });
+      ctx.setLineDash([]);
+
+      // Mast
+      ctx.strokeStyle = '#b8d0e0';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(x, bot);
+      ctx.lineTo(x, bot - H);
+      ctx.stroke();
+
+      // Cross-bars
+      [0.28, 0.58, 0.86].forEach(frac => {
+        const y  = bot - H * frac;
+        const hw = 8 * (1.1 - frac * 0.5);
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x - hw, y);
+        ctx.lineTo(x + hw, y);
+        ctx.stroke();
+      });
+
+      // Callsign
+      ctx.fillStyle = '#78a8c0';
+      ctx.font = 'bold 9px Courier New';
+      ctx.textAlign = 'center';
+      ctx.fillText('W1HAM', x, bot + 13);
+
+      ctx.restore();
+    }
+
+    /* ── Layer altitude labels (right margin) ── */
+    function drawLayerLabels() {
+      const day = getDayness();
+      ctx.save();
+      ctx.textAlign = 'right';
+
+      LAYERS.forEach(layer => {
+        const op = getLayerOpacity(layer);
+        if (op < 0.05) return;   // invisible — skip
+
+        let altBot = layer.altBottom;
+        let name   = layer.label + ' Layer';
+
+        if (layer.id === 'f2') {
+          altBot = Math.round(220 - (1 - day) * 70);
+          if (day < 0.35) name = 'F Layer (merged)';
+        }
+        if (layer.id === 'f1' && day < 0.5) {
+          name = 'F1 → merging';
+        }
+
+        const yMid = (altToY(layer.altTop) + altToY(altBot)) / 2;
+        const [r, g, b] = hexToRgb(layer.color);
+        const labelOp = Math.max(op, 0.3).toFixed(2);
+        const subOp   = (Math.max(op, 0.3) * 0.75).toFixed(2);
+
+        ctx.fillStyle = `rgba(${r},${g},${b},${labelOp})`;
+        ctx.font = 'bold 10px Courier New';
+        ctx.fillText(name, 888, yMid - 5);
+
+        ctx.fillStyle = `rgba(${r},${g},${b},${subOp})`;
+        ctx.font = '8px Courier New';
+        ctx.fillText(`${altBot}–${layer.altTop} km`, 888, yMid + 7);
+      });
+
+      ctx.restore();
+    }
+
+    /* ── HTML info panel update ── */
+    function updateInfoPanel() {
+      const day = getDayness();
+      const dOp = getLayerOpacity(LAYERS[0]);
+      const eOp = getLayerOpacity(LAYERS[1]);
+      const f1Op = getLayerOpacity(LAYERS[2]);
+      const f2Bot = Math.round(220 - (1 - day) * 70);
+
+      document.getElementById('d-detail').innerHTML = dOp > 0.12
+        ? `60–90 km<br><span style="color:#f59a20">Absorbing HF/LF</span>`
+        : `60–90 km<br><span style="color:#3a6050">Absent (night)</span>`;
+
+      document.getElementById('e-detail').innerHTML = eOp > 0.5
+        ? `90–150 km<br><span style="color:#38b858">Active</span>`
+        : eOp > 0.12
+          ? `90–150 km<br><span style="color:#88a858">Weakening</span>`
+          : `90–150 km<br><span style="color:#3a6050">Very weak</span>`;
+
+      document.getElementById('f1-detail').innerHTML = f1Op > 0.5
+        ? `150–220 km<br><span style="color:#38c8d8">Present (day)</span>`
+        : f1Op > 0.08
+          ? `150–220 km<br><span style="color:#38c8d8">Merging → F2</span>`
+          : `150–220 km<br><span style="color:#3a6050">Merged into F</span>`;
+
+      document.getElementById('f2-detail').innerHTML = day < 0.3
+        ? `${f2Bot}–400 km<br><span style="color:#a060ff">Single F layer</span>`
+        : `${f2Bot}–400 km<br><span style="color:#b07aff">Primary reflector</span>`;
+    }
+
+    /* ══════════════════════════════════════════════
+       SEGMENT 3: SIGNAL PROPAGATION
+    ══════════════════════════════════════════════ */
+
+    /** Evaluate a quadratic bezier arc at parameter t ∈ [0,1]. */
+    function evalBezier(arc, t) {
+      const mt = 1 - t;
+      return {
+        x: mt*mt*arc.x0 + 2*mt*t*arc.cx + t*t*arc.x1,
+        y: mt*mt*arc.y0 + 2*mt*t*arc.cy + t*t*arc.y1,
+      };
+    }
+
+    /**
+     * Compute the signal path for the active frequency band.
+     * Returns quadratic bezier hop arcs plus absorption metadata.
+     */
+    function computeSignalPath() {
+      const band    = BANDS[state.activeBand];
+      const day     = getDayness();
+      const dOp     = getLayerOpacity(LAYERS[0]);   // D layer visibility 0–1
+
+      // Effective absorption: band susceptibility × D layer strength
+      const dAbsorb = Math.min(1, band.dAbsorb * dOp);
+
+      // F2 current bottom (merges with F1 at night: 220 → 150 km)
+      const f2Bot = 220 - (1 - day) * 70;
+      // Reflection near centre of F2; solar activity lifts it slightly
+      let reflAltKm = (f2Bot + 400) / 2 * (1 + state.solarActivity * 0.08);
+
+      const towerX = 80;
+
+      // Per-band base hop distance (px); at night F2 is stronger → longer skip
+      const HOP_PX = { '160':135, '80':165, '40':210, '20':260, '15':300, '10':340 };
+      const hopDist = (HOP_PX[state.activeBand] || 210) * (1 + (1 - day) * 0.30);
+
+      // High bands (10m, 15m) need minimum solar activity for useful F2 propagation
+      const SOLAR_FLOOR = { '10': 0.28, '15': 0.16 };
+      if (SOLAR_FLOOR[state.activeBand] !== undefined && state.solarActivity < SOLAR_FLOOR[state.activeBand]) {
+        return (state.lastPath = { arcs: [], color: band.color, absorbed: true,
+                                   dAbsorb: 1.0, reflAltKm, solarBlocked: true });
+      }
+
+      // Fully absorbed by D layer: no propagating arcs
+      if (dAbsorb >= 0.85) {
+        return (state.lastPath = { arcs: [], color: band.color, absorbed: true, dAbsorb, reflAltKm });
+      }
+
+      // Build quadratic bezier arcs for each ground hop
+      const maxHops = Math.min(band.hops, Math.ceil((900 - towerX) / hopDist));
+      const arcs = [];
+      for (let h = 0; h < maxHops; h++) {
+        const x0 = towerX + h * hopDist;
+        const x1 = towerX + (h + 1) * hopDist;
+        if (x0 >= 900) break;
+        // Control point: placed so the bezier peaks at altToY(reflAltKm) at t=0.5
+        const cx = (x0 + x1) / 2;
+        const cy = 2 * altToY(reflAltKm) - EARTH_Y;
+        arcs.push({ x0, y0: EARTH_Y, cx, cy, x1: Math.min(x1, 920), y1: EARTH_Y });
+      }
+
+      return (state.lastPath = { arcs, color: band.color, absorbed: false, dAbsorb, reflAltKm });
+    }
+
+    /** Faint dashed arc trails so the path is visible behind the rings. */
+    function drawSignalTrails(path) {
+      if (path.arcs.length === 0) return;
+      const [r, g, b] = hexToRgb(path.color);
+      ctx.save();
+      ctx.setLineDash([5, 5]);
+      ctx.lineWidth = 1.0;
+      path.arcs.forEach((arc, idx) => {
+        const alpha = Math.max(0.05, 0.18 - idx * 0.03) * (1 - path.dAbsorb * 0.5);
+        ctx.strokeStyle = `rgba(${r},${g},${b},${alpha.toFixed(3)})`;
+        ctx.beginPath();
+        ctx.moveTo(arc.x0, arc.y0);
+        ctx.quadraticCurveTo(arc.cx, arc.cy, arc.x1, arc.y1);
+        ctx.stroke();
+      });
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
+    /**
+     * Draw pulsing wave rings that travel along the arc path.
+     * Rings expand in radius as they travel outward and fade with D-layer absorption.
+     */
+    function drawPulsingRings(path, animT) {
+      const { arcs, color, dAbsorb } = path;
+      if (arcs.length === 0) return;
+
+      const NUM_RINGS   = 3;
+      const TRAVEL_TIME = 2.4;    // seconds for one ring to traverse entire path
+      const [r, g, b]   = hexToRgb(color);
+
+      // Canvas Y coords of D layer (Y increases downward; higher altitude = smaller Y)
+      const dTopY = altToY(90);   // ~320 px
+      const dBotY = altToY(60);   // ~350 px
+      const totalArcs = arcs.length;
+
+      ctx.save();
+      ctx.lineWidth = 1.6;
+
+      for (let ri = 0; ri < NUM_RINGS; ri++) {
+        // Stagger rings evenly across the path
+        const progress = ((animT / TRAVEL_TIME) + ri / NUM_RINGS) % 1.0;
+
+        // Map progress [0,1] to arc index + local t
+        const rawArc = progress * totalArcs;
+        const arcIdx = Math.min(Math.floor(rawArc), totalArcs - 1);
+        const arcT   = rawArc - arcIdx;
+        const pt = evalBezier(arcs[arcIdx], arcT);
+        if (pt.x > 920 || pt.x < 0) continue;
+
+        // Base alpha: fades with distance and band absorption
+        let alpha = (1 - progress * 0.55) * (1 - dAbsorb * 0.45);
+
+        // Attenuate rings passing through the D layer
+        if (dAbsorb > 0.05 && pt.y >= dTopY && pt.y <= dBotY) {
+          const depth = (pt.y - dTopY) / (dBotY - dTopY);
+          alpha *= Math.max(0, 1 - depth * dAbsorb * 1.5);
+        }
+        // Attenuate descending portion of hop 0 after passing through D layer
+        if (arcIdx === 0 && arcT > 0.5 && pt.y > dBotY) {
+          alpha *= Math.max(0, 1 - dAbsorb * 0.65);
+        }
+        if (alpha < 0.02) continue;
+
+        // Ring grows from ~3 px at tower to ~14 px at far end
+        const ringR = 3 + progress * 11;
+
+        // Two concentric rings for a "pulse" look
+        for (let pulse = 0; pulse < 2; pulse++) {
+          const pr = ringR * (1 + pulse * 0.45);
+          const pa = alpha * (1 - pulse * 0.5);
+          if (pa < 0.02) continue;
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, pr, 0, Math.PI * 2);
+          ctx.strokeStyle = `rgba(${r},${g},${b},${pa.toFixed(3)})`;
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+
+    /** For fully absorbed signals: fading trail into D layer + pulsing glow. */
+    function drawAbsorptionEffect(path, animT) {
+      const { color, dAbsorb } = path;
+      const [r, g, b] = hexToRgb(color);
+      const tX  = 80;
+      const dY  = altToY(78);   // D layer absorption point (~78 km altitude)
+      const endX = tX + 28;
+
+      ctx.save();
+
+      // Faint trail from tower up to D layer
+      const trailGrad = ctx.createLinearGradient(tX, EARTH_Y, endX, dY);
+      trailGrad.addColorStop(0,   `rgba(${r},${g},${b},0.28)`);
+      trailGrad.addColorStop(0.65, `rgba(${r},${g},${b},0.12)`);
+      trailGrad.addColorStop(1,   `rgba(${r},${g},${b},0.00)`);
+      ctx.strokeStyle = trailGrad;
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([3, 5]);
+      ctx.beginPath();
+      ctx.moveTo(tX, EARTH_Y);
+      ctx.lineTo(endX, dY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Pulsing absorption burst at D layer entry point
+      const pulse = 0.5 + 0.5 * Math.sin(animT * 2.8);
+      const glowAlpha = 0.38 * pulse * dAbsorb;
+      const gR = 14 + pulse * 7;
+      const grd = ctx.createRadialGradient(endX, dY, 0, endX, dY, gR);
+      grd.addColorStop(0,   `rgba(${r},${g},${b},${glowAlpha.toFixed(3)})`);
+      grd.addColorStop(0.45, `rgba(${r},${g},${b},${(glowAlpha * 0.35).toFixed(3)})`);
+      grd.addColorStop(1,   `rgba(${r},${g},${b},0)`);
+      ctx.fillStyle = grd;
+      ctx.fillRect(endX - gR, dY - gR, gR * 2, gR * 2);
+
+      // Small rings travelling up the trail and fading out
+      const TRAVEL = 1.5;
+      for (let ri = 0; ri < 3; ri++) {
+        const prog = ((animT / TRAVEL) + ri / 3) % 1.0;
+        const px   = tX  + (endX - tX) * prog;
+        const py   = EARTH_Y + (dY - EARTH_Y) * prog;
+        const a    = (1 - prog) * 0.42;
+        const rr   = 2 + prog * 6;
+        ctx.beginPath();
+        ctx.arc(px, py, rr, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(${r},${g},${b},${a.toFixed(3)})`;
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    /** Small dot + distance label at each ground-reflection bounce point. */
+    function drawGroundReflections(path) {
+      if (path.arcs.length < 2) return;
+      const [r, g, b] = hexToRgb(path.color);
+      ctx.save();
+      ctx.font = '8px Courier New';
+      ctx.textAlign = 'center';
+      // All arcs except the last have a ground bounce at their x1
+      path.arcs.slice(0, -1).forEach(arc => {
+        const x = arc.x1;
+        if (x > 900) return;
+        ctx.beginPath();
+        ctx.arc(x, EARTH_Y, 3.5, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(${r},${g},${b},0.55)`;
+        ctx.fill();
+        // Rough scale: horizontal canvas px → km (displayed for interest)
+        const distKm = Math.round((x - 80) * 4.5);
+        ctx.fillStyle = `rgba(${r},${g},${b},0.48)`;
+        ctx.fillText(distKm + ' km', x, EARTH_Y + 14);
+      });
+      ctx.restore();
+    }
+
+    /** Orchestrate all signal drawing for the current frame. */
+    function drawSignals(animT) {
+      const path = computeSignalPath();
+      drawSignalTrails(path);
+      if (!path.absorbed && path.arcs.length > 0) {
+        drawPulsingRings(path, animT);
+      }
+      if (path.absorbed) {
+        drawAbsorptionEffect(path, animT);
+      }
+      drawGroundReflections(path);
+    }
+
+    /* ══════════════════════════════════════════════
+       SEGMENT 4: POLISH & FINISHING
+    ══════════════════════════════════════════════ */
+
+    /** Subtle horizontal km-altitude gridlines behind the ionosphere layers. */
+    function drawAltScale() {
+      ctx.save();
+      ctx.lineWidth = 0.4;
+      ctx.setLineDash([3, 9]);
+      ctx.strokeStyle = 'rgba(55,95,125,0.22)';
+      ctx.fillStyle   = 'rgba(55,95,125,0.42)';
+      ctx.font        = '7px Courier New';
+      ctx.textAlign   = 'left';
+      [100, 200, 300, 400].forEach(km => {
+        const y = altToY(km);
+        ctx.beginPath();
+        ctx.moveTo(26, y);
+        ctx.lineTo(870, y);   // stop short of right-side layer labels
+        ctx.stroke();
+        ctx.fillText(km + ' km', 3, y + 3);
+      });
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
+    /** Faint DAY / NIGHT text labels in the upper sky area. */
+    function drawDayNightLabels() {
+      const day = getDayness();
+      const tX  = getTerminatorX();
+      ctx.save();
+      ctx.font = 'bold 9px Courier New';
+
+      if (day > 0.05 && tX > 60) {
+        const lx = clamp((tX * 0.4), 40, 420);
+        ctx.fillStyle = `rgba(100,160,210,${(day * 0.45).toFixed(2)})`;
+        ctx.textAlign = 'center';
+        ctx.fillText('DAY', lx, 18);
+      }
+      if (day < 0.95 && tX < 880) {
+        const rx = clamp(tX + (900 - tX) * 0.55, 480, 870);
+        const na = Math.min((1 - day) * 0.5, 0.40);
+        ctx.fillStyle = `rgba(140,175,220,${na.toFixed(2)})`;
+        ctx.textAlign = 'center';
+        ctx.fillText('NIGHT', rx, 18);
+      }
+      ctx.restore();
+    }
+
+    /** Receiving station antenna at the final signal landing point; glows on ring arrival. */
+    function drawRxStation(animT) {
+      const path = state.lastPath;
+      if (!path || path.absorbed || path.arcs.length === 0) return;
+
+      const lastArc = path.arcs[path.arcs.length - 1];
+      const rxX = lastArc.x1;
+      if (rxX < 90 || rxX > 895) return;
+
+      const [r, g, b] = hexToRgb(path.color);
+      const H = 20;
+
+      ctx.save();
+
+      // Pulse glow: one flash per ring arrival (period = TRAVEL_TIME / NUM_RINGS = 0.8 s)
+      const phase = (animT % 0.8) / 0.8;
+      const glow  = phase < 0.22 ? (1 - phase / 0.22) : 0;
+      if (glow > 0.01) {
+        const gR  = 10 + glow * 16;
+        const gA  = glow * 0.48;
+        const grd = ctx.createRadialGradient(rxX, EARTH_Y - H * 0.5, 0, rxX, EARTH_Y - H * 0.5, gR);
+        grd.addColorStop(0, `rgba(${r},${g},${b},${gA.toFixed(3)})`);
+        grd.addColorStop(1, `rgba(${r},${g},${b},0)`);
+        ctx.fillStyle = grd;
+        ctx.fillRect(rxX - gR, EARTH_Y - H - gR, gR * 2, H + gR * 2);
+      }
+
+      // Small antenna mast
+      ctx.strokeStyle = '#90b8c8';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(rxX, EARTH_Y);
+      ctx.lineTo(rxX, EARTH_Y - H);
+      ctx.stroke();
+
+      [0.42, 0.78].forEach(frac => {
+        const y  = EARTH_Y - H * frac;
+        const hw = 5 * (1.1 - frac * 0.3);
+        ctx.lineWidth = 0.85;
+        ctx.beginPath();
+        ctx.moveTo(rxX - hw, y);
+        ctx.lineTo(rxX + hw, y);
+        ctx.stroke();
+      });
+
+      ctx.fillStyle = `rgba(${r},${g},${b},0.72)`;
+      ctx.font = 'bold 8px Courier New';
+      ctx.textAlign = 'center';
+      ctx.fillText('RX', rxX, EARTH_Y + 12);
+
+      ctx.restore();
+    }
+
+    /** On-canvas status box: active band name, propagation state, reach distance. */
+    function drawPropStatus() {
+      const path = state.lastPath;
+      if (!path) return;
+      const band  = BANDS[state.activeBand];
+      const [r, g, b] = hexToRgb(path.color);
+
+      const bx = 112, by = EARTH_Y - 76, bw = 196, bh = 64;
+      ctx.save();
+
+      // Background + border
+      ctx.fillStyle   = 'rgba(4,10,20,0.80)';
+      ctx.fillRect(bx, by, bw, bh);
+      ctx.strokeStyle = `rgba(${r},${g},${b},0.38)`;
+      ctx.lineWidth   = 0.8;
+      ctx.strokeRect(bx, by, bw, bh);
+
+      // Band heading
+      ctx.fillStyle = `rgba(${r},${g},${b},0.96)`;
+      ctx.font      = 'bold 10px Courier New';
+      ctx.textAlign = 'left';
+      ctx.fillText(`${band.label}  ${band.mhz} MHz`, bx + 8, by + 15);
+
+      ctx.font = '8.5px Courier New';
+      if (path.absorbed) {
+        const reason = path.solarBlocked ? 'LOW SOLAR ACTIVITY' : 'D-LAYER ABSORPTION';
+        ctx.fillStyle = '#f06040';
+        ctx.fillText('BLOCKED: ' + reason, bx + 8, by + 29);
+        ctx.fillStyle = 'rgba(180,160,140,0.62)';
+        if (path.solarBlocked) {
+          ctx.fillText('Raise solar activity slider', bx + 8, by + 43);
+          ctx.fillText('or switch to a lower band', bx + 8, by + 56);
+        } else {
+          ctx.fillText(`~${Math.round(path.dAbsorb * 100)}% absorbed  →  try night`, bx + 8, by + 43);
+          ctx.fillText('or a higher frequency', bx + 8, by + 56);
+        }
+      } else {
+        const hops  = path.arcs.length;
+        const maxX  = path.arcs[hops - 1].x1;
+        const distKm = Math.round((maxX - 80) * 4.5);
+        ctx.fillStyle = '#3dd880';
+        ctx.fillText(`Propagating: ${hops} hop${hops !== 1 ? 's' : ''}`, bx + 8, by + 29);
+        ctx.fillStyle = 'rgba(170,210,170,0.65)';
+        ctx.fillText(`Max reach: ~${distKm.toLocaleString()} km`, bx + 8, by + 43);
+        const f2km = Math.round(path.reflAltKm || 300);
+        ctx.fillText(`F2 reflection: ~${f2km} km alt`, bx + 8, by + 56);
+      }
+      ctx.restore();
+    }
+
+    /** Update MUF estimate and band status text in the HTML info panel. */
+    function updateMUF() {
+      const day  = getDayness();
+      // Approximate foF2 (critical frequency): rises with dayness and solar activity
+      const foF2 = (2.2 + day * 6.5) * (0.35 + state.solarActivity * 0.65);
+      const muf  = Math.round(foF2 * 3.0);
+      const mufEl = document.getElementById('muf-value');
+      if (mufEl) mufEl.textContent = muf + ' MHz';
+
+      const bsEl = document.getElementById('band-status-text');
+      const path = state.lastPath;
+      if (bsEl && path) {
+        const band = BANDS[state.activeBand];
+        if (path.absorbed) {
+          const why = path.solarBlocked ? 'no F2 propagation' : 'D-layer blocking';
+          bsEl.textContent  = `${band.label}: ${why}`;
+          bsEl.style.color  = '#f07050';
+        } else {
+          const hops = path.arcs.length;
+          bsEl.textContent = `${band.label}: ${hops} hop${hops !== 1 ? 's' : ''} propagating`;
+          bsEl.style.color = '#40d878';
+        }
+      }
+    }
+
+    /* ══════════════════════════════════════════════
+       MASTER DRAW FRAME
+    ══════════════════════════════════════════════ */
+
+    function drawFrame(t) {
+      ctx.clearRect(0, 0, 900, CANVAS_LOGICAL_H);
+      drawSky();
+      drawDayNightLabels();
+      drawStars();
+      drawAltScale();      // gridlines behind layers
+      drawLayers();
+      drawEarth();
+      drawSignals(t);      // computes + caches state.lastPath
+      drawRxStation(t);
+      drawPropStatus();
+      drawTower();
+      drawLayerLabels();
+      updateInfoPanel();
+      updateMUF();
+    }
+
+    /* ══════════════════════════════════════════════
+       ANIMATION LOOP
+    ══════════════════════════════════════════════ */
+
+    function loop(ts) {
+      const dt = state.lastFrame ? (ts - state.lastFrame) / 1000 : 0;
+      state.lastFrame = ts;
+      state.animT += dt;
+      drawFrame(state.animT);
+      requestAnimationFrame(loop);
+    }
+
+    requestAnimationFrame(loop);
+
+  </script>
+</body>
+</html>
