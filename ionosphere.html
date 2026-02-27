@@ -138,7 +138,7 @@
     <!-- Solar Cycle -->
     <div class="flex flex-col gap-2">
       <div class="flex justify-between items-center">
-        <label class="text-xs uppercase tracking-widest text-gray-500">Solar Cycle</label>
+        <label class="text-xs uppercase tracking-widest text-gray-500" data-tip="11-year sunspot cycle. Solar Max (Cycle Peak) = High UV = Denser Ionosphere = High MUF. Solar Min = Low ionization = High bands (10m/15m) likely closed.">Solar Cycle</label>
         <span id="lbl-cycle" class="text-sdr-purple text-xs font-bold">Cycle 25</span>
       </div>
       <input type="range" id="cycle-slider" min="1" max="25" value="25">
@@ -187,6 +187,8 @@
         <!-- Needle -->
         <line id="muf-needle" x1="90" y1="85" x2="90" y2="18" stroke="#fbbf24" stroke-width="2" stroke-linecap="round"/>
         <circle cx="90" cy="85" r="4" fill="#fbbf24"/>
+        <!-- Band frequency tick marker — updated by JS to show active band's MHz on arc -->
+        <line id="band-marker" x1="90" y1="10" x2="90" y2="24" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" opacity="0.85"/>
         <!-- Labels -->
         <text x="90" y="78" text-anchor="middle" fill="#22d3ee" font-size="13" font-family="monospace" font-weight="bold" id="muf-val">--</text>
         <text x="90" y="89" text-anchor="middle" fill="#6b7280" font-size="7" font-family="monospace">MHz MUF</text>
@@ -205,7 +207,7 @@
       <div class="text-xs uppercase tracking-widest text-gray-500 border-b border-sdr-border pb-1">Layer Status</div>
       <div class="grid grid-cols-2 gap-x-3 gap-y-1 text-xs" id="info-panel">
         <span class="text-gray-500" data-tip="The 'Sponge' layer. Absorbs 160m and 80m bands during daytime. Absent at night.">D Layer</span><span id="inf-d" class="text-sdr-amber font-bold">--</span>
-        <span class="text-gray-500">E Layer</span><span id="inf-e" class="text-sdr-green font-bold">--</span>
+        <span class="text-gray-500" data-tip="Daytime layer. Ionized by solar UV from ~05:00 to 20:00 LT. Dissipates at night, allowing low bands (80m/160m) to reach the higher F2 layer for long-distance DX.">E Layer</span><span id="inf-e" class="text-sdr-green font-bold">--</span>
         <span class="text-gray-500">F1 Layer</span><span id="inf-f1" class="text-sdr-cyan font-bold">--</span>
         <span class="text-gray-500">F2 Layer</span><span id="inf-f2" class="text-sdr-purple font-bold">--</span>
         <span class="text-gray-500">foF2</span><span id="inf-fof2" class="text-white font-bold">--</span>
@@ -293,6 +295,11 @@ const HOP_PX = { '160':135, '80':165, '40':210, '20':260, '15':300, '10':340 };
 // Solar floor — minimum solarActivity for band to propagate
 const SOLAR_FLOOR = { '10':0.28, '15':0.16 };
 
+// Per-band secant factor for effective MUF escape check.
+// sec(θ) = 1/sin(elev). 10m~11° elev, 15m~14°, 20m~18°, lower bands ~21-30°.
+// Higher frequencies use shallower take-off → larger effective MUF headroom.
+const BAND_SEC_FACTOR = { '160': 2.0, '80': 2.4, '40': 2.8, '20': 3.2, '15': 4.2, '10': 5.0 };
+
 // ═══════════════════════════════════════════════════════════════
 //  STATE
 // ═══════════════════════════════════════════════════════════════
@@ -329,6 +336,9 @@ function resizeCanvas() {
 window.addEventListener('resize', () => { resizeCanvas(); });
 resizeCanvas();
 
+/** Clears stale path on any state change — prevents ghost arcs for one frame */
+function refreshState() { state.lastPath = null; }
+
 // ═══════════════════════════════════════════════════════════════
 //  PHYSICS HELPERS
 // ═══════════════════════════════════════════════════════════════
@@ -340,6 +350,14 @@ function getDayness() {
   if (t >= DAWN_END   && t <= DUSK_START) return 1;
   if (t < DAWN_END)   return (t - DAWN_START) / (DAWN_END - DAWN_START);
   return 1 - (t - DUSK_START) / (DUSK_END - DUSK_START);
+}
+
+/** Returns 0..1 gray-line enhancement strength (peaks at 06:00 and 18:00 LT, ±45-min window). */
+function getGrayLineStrength() {
+  const hour = state.timeOfDay * 24;
+  const win  = 0.75; // ±45 minutes
+  const d    = Math.min(Math.abs(hour - 6.0), Math.abs(hour - 18.0));
+  return d < win ? 1 - d / win : 0;
 }
 
 /** Convert altitude km → logical canvas Y (EARTH_Y=surface) */
@@ -374,9 +392,11 @@ function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
 function computeMUF() {
   const day  = getDayness();
   const sol  = state.solarActivity;
-  // Base foF2: 2.2 MHz night, up to 8.7 MHz at noon + high solar
-  const foF2 = (2.2 + day * 6.5) * (0.35 + sol * 0.65);
-  // Secant Law: MUF = foF2 × sec(θ). For F2 at ~300km, typical sec≈3.0
+  // foF2: 2.5 MHz night baseline, up to 10.5 MHz at noon + max solar.
+  // Scaled so 15m (21 MHz) opens at ≥50% solar midday,
+  // and 10m (28 MHz) opens at ≥80% solar midday.
+  const foF2 = (2.5 + day * 8.0) * (0.38 + sol * 0.62);
+  // Display MUF: foF2 × standard 3.0 secant (shown on gauge)
   const muf  = foF2 * 3.0;
   return { foF2: +foF2.toFixed(1), muf: +muf.toFixed(1) };
 }
@@ -391,12 +411,13 @@ function dLayerOpacity() {
 }
 
 /**
- * F2 bottom altitude (km) — merges with F1 at night.
- * Day: 220 km. Night: 150 km.
+ * F2 bottom altitude (km).
+ * At night, D and F1 disappear and F2 bottom RISES (F1 merges upward into F2).
+ * Day: ~220 km (F1 present below it). Night: ~250 km (F1 gone, F2 floats higher).
  */
 function f2BottomAlt() {
   const day = getDayness();
-  return 220 - (1 - day) * 70;
+  return 220 + (1 - day) * 30;
 }
 
 /**
@@ -406,6 +427,51 @@ function f2ReflAlt() {
   const bot = f2BottomAlt();
   const top = 350 + state.solarActivity * 50; // 350..400 km
   return (bot + top) / 2;
+}
+
+/**
+ * Hard-gate layer selector — single source of truth for reflection physics.
+ *
+ * Rules (in priority order):
+ *  1. 80m / 160m (< 5 MHz) are FORCED to F2 from 20:00 → 06:30 LT.
+ *     This is the "Nighttime Forced Ascent" gate: E-layer foE is near zero
+ *     and cannot reflect these frequencies.  The dawn boundary is 06:30 LT
+ *     (not 05:00) to cover the pre-dawn transition clearly observed at 05:37.
+ *  2. After sunrise (≥ 06:30 LT) and before 20:00 LT the E-layer is active
+ *     and 80m / 160m use short E-layer hops.
+ *  3. All other bands always use F2 (E-layer cannot reflect > 5 MHz).
+ *
+ * @param {number} freqMHz   Band centre frequency (MHz)
+ * @param {number} timeOfDay 0..1  (0 = midnight, 0.5 = noon)
+ * @returns {'E'|'F2'}
+ */
+function getReflectionLayer(freqMHz, timeOfDay) {
+  const hour      = timeOfDay * 24;
+  const isLowBand = freqMHz < 5.0;                   // 160m (1.8) and 80m (3.5)
+  const nightGate = hour < 6.5 || hour >= 20.0;      // 20:00 → 06:30 = F2-forced window
+  if (isLowBand && !nightGate) return 'E';
+  return 'F2';
+}
+
+/**
+ * Compute the bezier-apex inset factor that simulates ionospheric refractive
+ * bending.  The HF wave does not snap to a sharp V-apex — it curves gradually
+ * through the layer over a distance proportional to the oblique angle.
+ *
+ * Physically: a shallow take-off angle (long DX skip) spends more horizontal
+ * distance inside the ionosphere → broader, flatter arc cap.
+ * A steep angle (NVIS / short hop) is nearly vertical → narrow V-cap.
+ *
+ * @param {number} launchAngleDeg Take-off angle from horizontal (0–90°)
+ * @param {number} freqMHz        Signal frequency in MHz
+ * @returns {number} inset ∈ [0.16, 0.40]
+ */
+function calculatePathRefraction(launchAngleDeg, freqMHz) {
+  // Normalise: 80° steep → 0, 10° shallow → 1
+  const angNorm  = clamp(1 - (launchAngleDeg - 10) / 70, 0, 1);
+  // Higher frequency → slightly broader refraction curve in the F2 layer
+  const freqNorm = clamp((freqMHz - 1.8) / 26.2, 0, 1);
+  return 0.16 + angNorm * 0.16 + freqNorm * 0.08;   // range: 0.16 → 0.40
 }
 
 /**
@@ -455,8 +521,11 @@ function computeSignalPath() {
     });
   }
 
-  // Choose reflection layer
-  const usesELayer = ['160','80'].includes(state.activeBand) && day < 0.20;
+  // Determine reflection layer via the hard-gate selector.
+  // getReflectionLayer() is the single source of truth for layer physics —
+  // enforcing the nighttime F2-forced window and the 06:30 dawn boundary.
+  const reflLayer  = getReflectionLayer(band.mhz, state.timeOfDay);
+  const usesELayer = reflLayer === 'E';
   const reflAltKm  = usesELayer ? (110 + state.solarActivity * 15) : f2ReflAlt();
 
   // Hop distance (px)
@@ -465,9 +534,12 @@ function computeSignalPath() {
     : (HOP_PX[state.activeBand] || 210);
   const hopDist  = baseHop * (1 + (1 - day) * 0.20);
 
-  // Critical angle check: if freq > MUF, wave escapes into space
-  const { muf } = computeMUF();
-  const escapes  = state.showEscape && (band.mhz > muf);
+  // Critical angle check: use per-band effective MUF (band-specific secant factor).
+  // High-frequency bands (10m/15m) fly at shallower angles → larger effective MUF.
+  const { foF2, muf } = computeMUF();
+  const bandSec     = BAND_SEC_FACTOR[state.activeBand] || 3.0;
+  const effectiveMUF = foF2 * bandSec;
+  const escapes  = state.showEscape && (band.mhz > effectiveMUF);
 
   // Build hop arcs starting from TX antenna at x=110
   // If freq > MUF the wave escapes on the first hop — no subsequent hops.
@@ -489,7 +561,9 @@ function computeSignalPath() {
   return (state.lastPath = {
     arcs, color: band.color, absorbed: false,
     dAbsorb, reflAltKm, usesELayer,
-    escapes, muf,
+    escapes, muf, effectiveMUF,
+    // marginal: propagating but within 25% of the effective MUF limit
+    marginal: !escapes && (band.mhz / effectiveMUF > 0.72),
   });
 }
 
@@ -526,8 +600,8 @@ function generatePropReport() {
     lines.push('Sunset grey line — excellent DX window.');
     lines.push('D layer dissolving. Low bands opening.');
   } else {
-    lines.push('Night — F1 absent, F2 lowered. 160m/80m');
-    lines.push('via E layer. Long-path DX on 40m-20m.');
+    lines.push('Night — D+F1 absent. F2 rises to ~250 km+.');
+    lines.push('160m/80m bypass E-layer, reflect off F2 (longer hops).');
   }
 
   lines.push('');
@@ -545,8 +619,8 @@ function generatePropReport() {
     lines.push(`NVIS: Near-vertical incidence mode.`);
     lines.push(`  Coverage: ~0-500 km. Local area net.`);
   } else if (path.usesELayer) {
-    lines.push(`${band.label} via E-layer reflection tonight.`);
-    lines.push(`  Alt: ~${Math.round(path.reflAltKm)} km. Short hops.`);
+    lines.push(`${band.label} via E-layer (daytime, short hops).`);
+    lines.push(`  Refl alt: ~${Math.round(path.reflAltKm)} km.`);
   } else if (path.arcs) {
     const hops = path.arcs.length;
     lines.push(`${band.label} via F2: ${hops} hop${hops>1?'s':''}. `+
@@ -555,8 +629,6 @@ function generatePropReport() {
   }
 
   // ── Pro-Tip engine ──────────────────────────────────────────
-  const hour = state.timeOfDay * 24;
-  const isGreyLine = (hour >= 5.0 && hour <= 7.0) || (hour >= 17.0 && hour <= 19.0);
   const tips = [];
 
   if (day < 0.15 && state.activeBand === '20') {
@@ -566,10 +638,17 @@ function generatePropReport() {
     tips.push('PRO TIP: High D-Layer absorption — low bands are currently "dead" for long distance. Try NVIS mode or wait for sunset.');
   }
   if (path.escapes || path.solarBlocked) {
-    tips.push('PRO TIP: Signal lost to space. Reduce frequency or wait for higher solar activity.');
+    if (state.activeBand === '10' || state.activeBand === '15') {
+      tips.push('PRO TIP: High-frequency band closed. Increase Solar Activity or move Time to peak daylight to open 10m/15m windows.');
+    } else {
+      tips.push('PRO TIP: Signal lost to space. Reduce frequency or wait for higher solar activity.');
+    }
   }
-  if (isGreyLine) {
-    tips.push('PRO TIP: Grey Line active! Look for unusual long-distance enhancement on lower bands (80m, 40m).');
+  if (path.marginal) {
+    tips.push('PRO TIP: Band is MARGINAL — propagating near the MUF limit. Expect fading and unreliable contacts.');
+  }
+  if (getGrayLineStrength() > 0.1) {
+    tips.push('PRO TIP: Gray Line enhancement active! Exceptional DX potential on lower bands (40m-160m).');
   }
 
   if (tips.length > 0) {
@@ -599,6 +678,7 @@ function generatePropReport() {
     btn.style.background = key === state.activeBand ? band.color : 'transparent';
     btn.addEventListener('click', () => {
       state.activeBand = key;
+      refreshState();
       document.querySelectorAll('.freq-btn').forEach(b => {
         const bnd = BANDS[b.dataset.band];
         const isActive = b.dataset.band === key;
@@ -615,15 +695,18 @@ function generatePropReport() {
 // Sliders
 document.getElementById('time-slider').addEventListener('input', e => {
   state.timeOfDay = +e.target.value / 1000;
+  refreshState();
   document.getElementById('lbl-time').textContent = formatTime(state.timeOfDay);
   document.getElementById('hdr-time').textContent = formatTime(state.timeOfDay);
 });
 document.getElementById('solar-slider').addEventListener('input', e => {
   state.solarActivity = +e.target.value / 100;
+  refreshState();
   document.getElementById('lbl-solar').textContent = Math.round(state.solarActivity*100)+'%';
 });
 document.getElementById('cycle-slider').addEventListener('input', e => {
   state.solarCycle = +e.target.value;
+  refreshState();
   document.getElementById('lbl-cycle').textContent = 'Cycle '+state.solarCycle;
   // Map cycle position to rough solar activity boost
   const cyclePhase = ((state.solarCycle - 1) % 11) / 11; // 0..1 sawtooth
@@ -755,6 +838,36 @@ function drawSky() {
     ctx.fillStyle = mg;
     ctx.fillRect(Math.max(0,blX), 0, Math.min(blW, CW-blX), EARTH_Y);
   }
+}
+
+// ─────────────────────────────────────────────────────────────
+//  GRAY LINE OVERLAY  (terminator DX enhancement window)
+// ─────────────────────────────────────────────────────────────
+function drawGrayLineOverlay() {
+  const strength = getGrayLineStrength();
+  if (strength <= 0.01) return;
+  const tx   = getTerminatorX();
+  const glowW = 140 * strength;
+  const blX   = tx - glowW / 2;
+  ctx.save();
+  const gl = ctx.createLinearGradient(blX, 0, blX + glowW, 0);
+  gl.addColorStop(0,   'rgba(255,180,40,0)');
+  gl.addColorStop(0.35, `rgba(255,160,30,${(0.16 * strength).toFixed(3)})`);
+  gl.addColorStop(0.5,  `rgba(255,210,90,${(0.30 * strength).toFixed(3)})`);
+  gl.addColorStop(0.65, `rgba(255,130,20,${(0.16 * strength).toFixed(3)})`);
+  gl.addColorStop(1,   'rgba(255,80,0,0)');
+  ctx.fillStyle = gl;
+  ctx.fillRect(Math.max(0, blX), 0, Math.min(glowW, CW), EARTH_Y);
+  // "GRAY LINE" text label near the terminator
+  if (strength > 0.4) {
+    ctx.save();
+    ctx.font = 'bold 10px monospace';
+    ctx.fillStyle = `rgba(255,200,80,${(strength * 0.75).toFixed(2)})`;
+    ctx.textAlign = 'center';
+    ctx.fillText('GRAY LINE', clamp(tx, 60, CW - 60), 32);
+    ctx.restore();
+  }
+  ctx.restore();
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -1135,7 +1248,7 @@ function drawPulsingRings(arc, color, t) {
 
     ctx.save();
     ctx.shadowColor = color;
-    ctx.shadowBlur  = 12;
+    ctx.shadowBlur  = 12 + getGrayLineStrength() * 12;
     ctx.strokeStyle = `rgba(${r},${g},${b},${alpha.toFixed(2)})`;
     ctx.lineWidth   = 1.5;
     ctx.beginPath();
@@ -1158,19 +1271,39 @@ function drawArcTrail(arc, color, alpha) {
   const cp1y = arc.y0 + 2/3 * (arc.cy - arc.y0);
   const cp2x = arc.x1 + 2/3 * (arc.cx - arc.x1);
   const cp2y = arc.y1 + 2/3 * (arc.cy - arc.y1);
-  // Nudge control points toward the arc midpoint horizontally so the
-  // curve rises steeply, stays near the reflection altitude, then descends.
+  // Compute take-off angle from the quadratic bezier tangent at x0.
+  // For B(t)=(1-t)²P0 + 2t(1-t)Pc + t²P1, B'(0) = 2*(Pc-P0).
+  // launchDy is the vertical rise (positive = going up, screen-y flipped).
+  const launchDx  = arc.cx - arc.x0;
+  const launchDy  = arc.y0 - arc.cy;              // positive = rising (screen y is inverted)
+  const launchAng = Math.atan2(launchDy, launchDx) * 180 / Math.PI;
+  // Inset factor from physics refraction model: shallow angle → flat apex cap.
   const midX  = (arc.x0 + arc.x1) / 2;
-  const inset = 0.22; // fraction to pull toward center
+  const inset = calculatePathRefraction(launchAng, BANDS[state.activeBand].mhz);
   const acp1x = cp1x + (midX - cp1x) * inset;
   const acp2x = cp2x + (midX - cp2x) * inset;
 
+  const marginal = state.lastPath?.marginal;
+  // Gray line DX boost: increase glow + thickness on lower bands during the terminator window
+  const glStrength = getGrayLineStrength();
+  const isLowBand  = ['160', '80', '40'].includes(state.activeBand);
+  const glBoost    = isLowBand ? glStrength : 0;
   ctx.save();
-  ctx.setLineDash([6, 5]);
-  ctx.strokeStyle = `rgba(${r},${g},${b},${alpha})`;
-  ctx.lineWidth   = 1.2;
-  ctx.shadowColor = color;
-  ctx.shadowBlur  = 6;
+  if (marginal) {
+    // Shimmering solid line — propagating but near the MUF limit
+    const shimmer = 0.5 + 0.5 * Math.sin(state.animT * Math.PI * 2 / 0.9);
+    ctx.setLineDash([]);
+    ctx.strokeStyle = `rgba(${r},${g},${b},${(0.30 + shimmer * 0.55).toFixed(2)})`;
+    ctx.lineWidth   = 1.8 + glBoost * 1.0;
+    ctx.shadowColor = color;
+    ctx.shadowBlur  = 3 + shimmer * 12 + glBoost * 14;
+  } else {
+    ctx.setLineDash([6, 5]);
+    ctx.strokeStyle = `rgba(${r},${g},${b},${Math.min(1, +alpha + glBoost * 0.35).toFixed(2)})`;
+    ctx.lineWidth   = 1.2 + glBoost * 1.2;
+    ctx.shadowColor = color;
+    ctx.shadowBlur  = 6 + glBoost * 14;
+  }
   ctx.beginPath();
   ctx.moveTo(arc.x0, arc.y0);
   ctx.bezierCurveTo(acp1x, cp1y, acp2x, cp2y, arc.x1, arc.y1);
@@ -1408,6 +1541,7 @@ function drawSignals(t) {
 function drawFrame(t) {
   ctx.clearRect(0, 0, CW, CH);
   drawSky();
+  drawGrayLineOverlay();
   drawDayNightLabels();
   drawStars();
   drawAltScale();
@@ -1424,19 +1558,20 @@ function drawFrame(t) {
 //  ANIMATION LOOP
 // ═══════════════════════════════════════════════════════════════
 function loop(ts) {
-  const dt = state.lastFrame ? (ts - state.lastFrame) / 1000 : 0;
-  state.lastFrame = ts;
-  state.animT = (state.animT + dt) % 100;
+  requestAnimationFrame(loop); // schedule next frame FIRST — survives exceptions
+  try {
+    const dt = state.lastFrame ? (ts - state.lastFrame) / 1000 : 0;
+    state.lastFrame = ts;
+    state.animT = (state.animT + dt) % 100;
 
-  computeSignalPath();   // always compute first → state.lastPath
-  drawFrame(state.animT);
-  updateInfoPanel();
-  updateMUF();
-  updateSigPanel();
-  document.getElementById('prop-report').textContent = generatePropReport();
-  document.getElementById('hdr-band').textContent = BANDS[state.activeBand].label;
-
-  requestAnimationFrame(loop);
+    computeSignalPath();   // always compute first → state.lastPath
+    drawFrame(state.animT);
+    updateInfoPanel();
+    syncUIGauge();         // single-broadcast: needle + arc + readout, all from same mufFrac
+    updateSigPanel();
+    document.getElementById('prop-report').textContent = generatePropReport();
+    document.getElementById('hdr-band').textContent = BANDS[state.activeBand].label;
+  } catch(e) { /* swallow per-frame errors so animation never stops */ }
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -1448,7 +1583,13 @@ function updateInfoPanel() {
   document.getElementById('inf-d').textContent  =
     dOp > 0.01 ? `Active (${Math.round(dOp*100)}%)` : 'Absent';
   document.getElementById('inf-e').textContent  =
-    day > 0.05 ? `${Math.round(90+day*30)}–${Math.round(120+day*30)} km` : '90–120 km (weak)';
+    // Use the hard-gate boundary to show accurate E-layer status
+    (() => {
+      const eHour     = state.timeOfDay * 24;
+      const gateOpen  = !(eHour < 6.5 || eHour >= 20.0);  // mirrors getReflectionLayer()
+      if (!gateOpen) return '90–120 km (night gate)';
+      return day > 0.05 ? `${Math.round(90+day*30)}–${Math.round(120+day*30)} km` : '90–120 km (weak)';
+    })();
   document.getElementById('inf-f1').textContent =
     day > 0.15 ? `150–220 km` : 'Merged w/ F2';
   const f2b = Math.round(f2BottomAlt());
@@ -1488,35 +1629,52 @@ function updateSigPanel() {
     const layer = path.usesELayer ? 'E layer' : 'F2 layer';
     document.getElementById('sig-refl').textContent = layer + ` (~${Math.round(path.reflAltKm)} km)`;
     document.getElementById('sig-hops').textContent = path.arcs.length;
-    document.getElementById('sig-stat').textContent = path.isNVIS ? 'NVIS' : 'PROPAGATING';
-    document.getElementById('sig-stat').style.color = path.isNVIS ? '#22d3ee' : '#4ade80';
+    const statTxt = path.isNVIS ? 'NVIS' : path.marginal ? 'MARGINAL' : 'PROPAGATING';
+    const statCol = path.isNVIS ? '#22d3ee' : path.marginal ? '#fbbf24' : '#4ade80';
+    document.getElementById('sig-stat').textContent = statTxt;
+    document.getElementById('sig-stat').style.color = statCol;
   }
 }
 
-function updateMUF() {
-  const { foF2, muf } = computeMUF();
-  const band = BANDS[state.activeBand];
-  const frac = clamp(band.mhz / 30, 0, 1);
+/**
+ * syncUIGauge — single-broadcast MUF gauge update.
+ * MUF_Calculated is the master variable.  Needle position, arc fill,
+ * arc colour, and numerical readout are all computed from the same
+ * mufFrac so they can never de-sync.
+ */
+function syncUIGauge() {
+  const { muf } = computeMUF();
+  const band    = BANDS[state.activeBand];
   const mufFrac = clamp(muf / 30, 0, 1);
 
-  // Gauge arc: semicircle, total arc length ≈ π×75 ≈ 236
+  // ── Arc fill (semicircle arc length ≈ π × 75 ≈ 236 px) ────────
   const arcLen = 236;
-  const fill   = arcLen * mufFrac;
-  document.getElementById('muf-arc').setAttribute('stroke-dasharray', `${fill} ${arcLen}`);
+  document.getElementById('muf-arc').setAttribute('stroke-dasharray',
+    `${(arcLen * mufFrac).toFixed(1)} ${arcLen}`);
+
+  // ── Status colour — single source, applied to arc + readout ─────
+  // green = propagating, amber = marginal, red = escaped/absorbed
+  const lp    = state.lastPath;
+  const color = (lp && !lp.absorbed && !lp.escapes && !lp.solarBlocked)
+    ? (lp.marginal ? '#fbbf24' : '#4ade80')
+    : '#f87171';
+  document.getElementById('muf-arc').setAttribute('stroke', color);
+  document.getElementById('muf-val').setAttribute('fill',   color);
   document.getElementById('muf-val').textContent = muf;
 
-  // Color: green=good, amber=marginal, red=too low for current band
-  const color = band.mhz <= muf ? '#4ade80' : '#f87171';
-  document.getElementById('muf-arc').setAttribute('stroke', color);
-  document.getElementById('muf-val').setAttribute('fill', color);
+  // ── Needle — π(left/0MHz) → 3π/2(top/15MHz) → 2π(right/30MHz) ─
+  const angle = Math.PI * (1 + mufFrac);
+  document.getElementById('muf-needle').setAttribute('x2', (90 + 67 * Math.cos(angle)).toFixed(1));
+  document.getElementById('muf-needle').setAttribute('y2', (85 + 67 * Math.sin(angle)).toFixed(1));
 
-  // Needle angle: -90° (left) to +90° (right)
-  const angle = -Math.PI/2 + Math.PI * mufFrac; // -90° to +90°
-  const r = 67;
-  const nx = 90 + r * Math.cos(angle);
-  const ny = 85 + r * Math.sin(angle);
-  document.getElementById('muf-needle').setAttribute('x2', nx.toFixed(1));
-  document.getElementById('muf-needle').setAttribute('y2', ny.toFixed(1));
+  // ── Band-frequency tick (radial mark straddling the arc) ─────────
+  const bAngle = Math.PI * (1 + clamp(band.mhz / 30, 0, 1));
+  const bm     = document.getElementById('band-marker');
+  bm.setAttribute('x1', (90 + 68 * Math.cos(bAngle)).toFixed(1));
+  bm.setAttribute('y1', (85 + 68 * Math.sin(bAngle)).toFixed(1));
+  bm.setAttribute('x2', (90 + 82 * Math.cos(bAngle)).toFixed(1));
+  bm.setAttribute('y2', (85 + 82 * Math.sin(bAngle)).toFixed(1));
+  bm.setAttribute('stroke', band.color);
 }
 
 // ═══════════════════════════════════════════════════════════════

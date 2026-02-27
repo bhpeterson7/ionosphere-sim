@@ -1,0 +1,5 @@
+Could you clarify what you mean by "config"? For example:
+
+- **Configure Claude Code settings** (keybindings, permissions, etc.)
+- **View/edit a config file** in this project
+- **Configure something specific** (git, a tool, the ionosphere simulator?)

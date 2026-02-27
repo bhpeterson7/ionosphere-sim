@@ -1,0 +1,41 @@
+Notes for Version 4 -- Corrections on Version 3
+Noticed that the 10-meter and the 20-meter bands escape to space in all instances. 
+That's got to be an error in the logic that needs to be corrected.
+
+The explanatory data is great. Notice that after moving the time selection bar two or three times, 
+the animation stops so it's not persistent after two or three moves. 
+That needs to be corrected as well 
+
+Communicate these errors to Gemini and have it create a structured 
+prompt that improves it:
+
+Here is the prompt:
+# Role
+Expert Lead Systems Engineer and Physics Simulator Specialist.
+
+# Core Objective: Stability and Physics Re-Calibration (v4)
+The simulation is currently "breaking" after a few interactions and the physics for 10m/20m are too restrictive. You must fix the state management and the frequency refraction logic.
+
+# 1. Fix: Persistent Animation (Performance & Stability)
+- **Problem:** The animation freezes after moving the time slider 2-3 times.
+- **Solution:** - Ensure that every time a slider is moved, the previous `requestAnimationFrame` or `setInterval` is explicitly cancelled before a new one starts.
+    - Implement a "Debounce" function on the sliders (approx 16ms) to prevent the animation engine from being flooded with draw calls.
+    - Add a `try...catch` block around the path-calculation logic to prevent a single calculation error from freezing the entire UI.
+
+# 2. Fix: Frequency Propagation Logic (10m & 20m)
+- **Problem:** 10m and 20m escape to space in all instances.
+- **Solution:** - **Re-scale the MUF:** Adjust the MUF calculation so that at "Solar Activity: 50%" and "Time: 12:00 PM," the MUF reaches at least 25-30 MHz. This will allow 20m (14 MHz) and 10m (28 MHz) to reflect.
+    - **Critical Angle:** Ensure that at lower takeoff angles (long distance), these higher frequencies reflect, even if they would "escape" at a steep vertical angle. 
+    - **Seasonal/Cycle Boost:** Add a hidden "Cycle multiplier" that ensures during "Solar Max," the 10m band is wide open during the day.
+
+# 3. Enhanced Visuals & Tooltips (Neon Aesthetic)
+- **Consistency:** Ensure all tooltips match the previously defined "Neon Cyan" aesthetic (`#00f2ff` glow, monospace).
+- **Refraction Path:** If the frequency is close to the MUF, show the wave traveling *further* inside the F2 layer before returning to earth (increased "skip" distance).
+
+# 4. Status Report Logic
+- Update the "Propagation Report" to be more encouraging. 
+- Example: "Conditions improving. Solar activity is sufficient to support 20m long-haul DX. 10m is showing signs of life near the noon peak."
+
+# Technical Instruction
+- Refactor the drawing loop to use a `clearCanvas()` method at the start of every frame.
+- Ensure the `path` array is emptied before every recalculation to prevent memory leaks.
